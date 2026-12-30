@@ -45,6 +45,8 @@ interface host {
     // Lectura controlada al ring-buffer en RAM del agente
     get-window-samples: func(metric-key: string, last-seconds: u32) -> list<f64>;
     push-sample: func(metric-key: string, value: f64);
+    // Sondeo ICMP ejecutado de forma nativa por el agente (sin WMI)
+    icmp-ping: func(target-ip: string, timeout-ms: u32) -> result<u32, string>;
 }
 
 // Contrato que todo plugin pre-compilado debe exportar
