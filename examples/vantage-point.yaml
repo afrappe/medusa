@@ -1,0 +1,86 @@
+version: 1
+
+nodes:
+  - node_id: agent-01
+    labels:
+      role: vantage-point
+      site: dc-cdmx-01
+      tier: edge
+    position:
+      kind: canvas
+      layer_id: dc-cdmx-piso2
+      x: 120.0
+      y: 200.0
+
+  - node_id: gw-core-01
+    labels:
+      role: gateway
+      vendor: mikrotik
+      site: dc-cdmx-01
+    position:
+      kind: canvas
+      layer_id: dc-cdmx-piso2
+      x: 420.0
+      y: 120.0
+
+  - node_id: sw-dist-01
+    labels:
+      role: distribution-switch
+      site: dc-cdmx-01
+    position:
+      kind: canvas
+      layer_id: dc-cdmx-piso2
+      x: 420.0
+      y: 240.0
+
+  - node_id: fw-edge-01
+    labels:
+      role: firewall
+      site: dc-cdmx-01
+    position:
+      kind: geo
+      latitude: 19.4326
+      longitude: -99.1332
+
+edges:
+  - from: sw-dist-01
+    to: gw-core-01
+    type: routes_through
+    evidence: "uplink:sfp-10g-01"
+
+  - from: gw-core-01
+    to: fw-edge-01
+    type: routes_through
+    evidence: "bgp:peer-edge"
+
+plugins:
+  - agent_node_id: agent-01
+    plugin_name: icmp-probe
+    enabled: true
+    config:
+      kind: icmp_probe
+      window_seconds: 300
+      targets:
+        - target_node_id: gw-core-01
+          ip: "10.10.0.1"
+          timeout_ms: 1000
+          degraded_rtt_ms: 50
+          degraded_loss_pct: 20.0
+          down_after_failures: 3
+          edge_ttl_seconds: 120
+
+        - target_node_id: sw-dist-01
+          ip: "10.10.0.10"
+          timeout_ms: 1000
+          degraded_rtt_ms: 80
+          degraded_loss_pct: 20.0
+          down_after_failures: 3
+          edge_ttl_seconds: 120
+
+        - target_node_id: fw-edge-01
+          ip: "10.10.0.254"
+          timeout_ms: 1500
+          degraded_rtt_ms: 120
+          degraded_loss_pct: 25.0
+          down_after_failures: 3
+          edge_ttl_seconds: 120

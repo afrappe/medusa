@@ -20,6 +20,7 @@ interface types {
     }
 
     record state-delta {
+        target-node-id: option<string>,
         component-id: string,
         current-state: node-state,
         reason: string,
