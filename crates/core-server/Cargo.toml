@@ -1,0 +1,27 @@
+[package]
+name = "core-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+futures-core.workspace = true
+proto = { path = "../proto" }
+rustls.workspace = true
+rustls-pki-types.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-stream.workspace = true
+tonic.workspace = true
+topology = { path = "../topology" }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+x509-parser.workspace = true
+
+[dev-dependencies]
+edge-agent = { path = "../edge-agent" }
+hyper-util.workspace = true
+tower.workspace = true
