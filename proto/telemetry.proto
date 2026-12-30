@@ -41,11 +41,12 @@ enum NodeState {
 }
 
 message StateDelta {
-  string component_id = 1; // Ej. "cpu", "service:postgres", "nic:eth0"
+  string target_node_id = 7; // Vacío = el propio agente; con valor = dispositivo remoto sondeado
+  string component_id = 1;   // Ej. "cpu", "service:postgres", "nic:eth0", "icmp:reachability"
   NodeState previous_state = 2;
   NodeState current_state = 3;
   string reason = 4; // Ej. "z_score > 3.5 en ventana 5m"
-  map<string, double> summary_stats = 5; // Solo resumen estadístico, cero TSDB
+  map<string, double> summary_stats = 5; // Solo resumen estadístico, cero TSDB (ej. {"rtt_avg_ms": 14.2, "loss_pct": 0.0})
   SpatialPosition position = 6; // Actualización opcional si el nodo es móvil
 }
 
