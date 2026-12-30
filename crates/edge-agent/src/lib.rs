@@ -11,4 +11,7 @@
 pub mod agent;
 pub mod backoff;
 pub mod error;
+pub mod icmp;
+pub mod ring_buffer;
 pub mod tls;
+pub mod wasm;

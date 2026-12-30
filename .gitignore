@@ -1,4 +1,5 @@
 /target
+plugins/*/target
 .dev-certs/
 *.log
 .DS_Store

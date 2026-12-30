@@ -31,4 +31,24 @@ pub enum AgentError {
 
     #[error("outbound stream channel closed unexpectedly")]
     OutboundChannelClosed,
+
+    #[error(
+        "WASM plugin '{plugin_name}' rejected: invalid or missing Ed25519 signature ({reason})"
+    )]
+    InvalidPluginSignature { plugin_name: String, reason: String },
+
+    #[error("WASM plugin '{plugin_name}' aborted: CPU fuel limit exhausted")]
+    PluginFuelExhausted { plugin_name: String },
+
+    #[error("WASM plugin '{plugin_name}' returned error: {message}")]
+    PluginExecution {
+        plugin_name: String,
+        message: String,
+    },
+
+    #[error("WASM runtime error for '{plugin_name}': {message}")]
+    WasmRuntime {
+        plugin_name: String,
+        message: String,
+    },
 }
