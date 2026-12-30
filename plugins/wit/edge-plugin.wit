@@ -1,0 +1,63 @@
+package observability:edge@0.1.0;
+
+interface types {
+    enum node-state {
+        ok,
+        degraded,
+        down,
+    }
+
+    enum edge-type {
+        hard-depends,
+        soft-depends,
+        redundant-group,
+        routes-through,
+    }
+
+    record stat-kv {
+        key: string,
+        value: f64,
+    }
+
+    record state-delta {
+        component-id: string,
+        current-state: node-state,
+        reason: string,
+        summary-stats: list<stat-kv>,
+    }
+
+    record discovered-edge {
+        target-node-id: string,
+        edge-type: edge-type,
+        ttl-seconds: u32,
+        evidence: string,
+    }
+
+    record plugin-output {
+        deltas: list<state-delta>,
+        edges: list<discovered-edge>,
+    }
+}
+
+// Capacidades controladas que el agente (Host) expone al plugin
+interface host {
+    log: func(level: string, message: string);
+    // Lectura controlada al ring-buffer en RAM del agente
+    get-window-samples: func(metric-key: string, last-seconds: u32) -> list<f64>;
+    push-sample: func(metric-key: string, value: f64);
+}
+
+// Contrato que todo plugin pre-compilado debe exportar
+world edge-plugin {
+    import host;
+    use types.{plugin-output};
+
+    // Inicializa el plugin con su sección de configuración compilada
+    export init: func(config-bytes: list<u8>) -> result<_, string>;
+
+    // Ejecuta recolección + análisis de frontera en un solo ciclo acotado
+    export evaluate: func() -> result<plugin-output, string>;
+
+    // Ejecución bajo demanda (disparada desde MCP o UI)
+    export run-diagnostic: func(args-json: string) -> result<string, string>;
+}
