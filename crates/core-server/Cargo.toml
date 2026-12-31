@@ -6,17 +6,24 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
+axum.workspace = true
 clap.workspace = true
 futures-core.workspace = true
+mcp = { path = "../mcp" }
 proto = { path = "../proto" }
+query = { path = "../query" }
 rustls.workspace = true
 rustls-pki-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
 topology = { path = "../topology" }
+tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 x509-parser.workspace = true
