@@ -10,11 +10,16 @@
 
 pub mod engine;
 pub mod error;
+pub mod events;
+pub mod http;
+pub mod mcp_bridge;
+pub mod router;
 pub mod service;
 pub mod tls;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use proto::telemetry_service_server::TelemetryServiceServer;
@@ -25,6 +30,7 @@ use tonic::transport::Server;
 use tracing::info;
 
 use crate::error::ServerError;
+use crate::router::AgentSessionRegistry;
 use crate::service::{CoreTelemetryService, IngestedFrame};
 use crate::tls::{build_mtls_server_config, spawn_mtls_incoming};
 
@@ -77,6 +83,7 @@ impl ServerConfig {
 /// Handle to a running gRPC mTLS `core-server` instance.
 pub struct RunningServer {
     pub local_addr: SocketAddr,
+    pub sessions: Arc<AgentSessionRegistry>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     handle: JoinHandle<Result<(), ServerError>>,
 }
@@ -96,7 +103,8 @@ impl RunningServer {
     }
 }
 
-/// Starts the HTTP/2 gRPC server with mandatory TLS 1.3 mTLS and bounded ingestion channels.
+/// Starts the HTTP/2 gRPC server with mandatory TLS 1.3 mTLS, bounded ingestion channels,
+/// and connected agent session registry for diagnostic dispatch.
 pub async fn start_server(
     config: ServerConfig,
 ) -> Result<(RunningServer, mpsc::Receiver<IngestedFrame>), ServerError> {
@@ -121,8 +129,10 @@ pub async fn start_server(
     let local_addr = listener.local_addr()?;
 
     let (ingest_tx, ingest_rx) = mpsc::channel::<IngestedFrame>(config.ingest_channel_capacity);
+    let sessions = Arc::new(AgentSessionRegistry::new());
     let service = CoreTelemetryService::new(
         ingest_tx,
+        Arc::clone(&sessions),
         config.backpressure_threshold_pct,
         config.suggested_jitter_ms,
         config.outbound_stream_capacity,
@@ -158,6 +168,7 @@ pub async fn start_server(
     Ok((
         RunningServer {
             local_addr,
+            sessions,
             shutdown_tx: Some(shutdown_tx),
             handle,
         },

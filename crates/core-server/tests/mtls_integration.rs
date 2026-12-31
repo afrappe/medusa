@@ -464,8 +464,11 @@ async fn topology_engine_processes_hello_discovery_state_delta_and_rca() {
     );
 
     {
-        let graph = engine.topology.read().await;
-        let agent = graph.get_node("agent-01").expect("agent-01 registered");
+        let state = engine.topology.read().await;
+        let agent = state
+            .graph
+            .get_node("agent-01")
+            .expect("agent-01 registered");
         assert_eq!(
             agent.position,
             Some(SpatialPosition::Geo {
@@ -473,7 +476,9 @@ async fn topology_engine_processes_hello_discovery_state_delta_and_rca() {
                 longitude: -99.1332,
             })
         );
-        assert!(graph.has_edge("agent-01", "db-primary", &EdgeType::HardDepends));
+        assert!(state
+            .graph
+            .has_edge("agent-01", "db-primary", &EdgeType::HardDepends));
     }
 
     drop(tx);

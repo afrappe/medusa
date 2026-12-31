@@ -40,4 +40,23 @@ pub enum ServerError {
 
     #[error("topology engine error: {0}")]
     Topology(#[from] topology::TopologyError),
+
+    #[error("agent '{0}' is not currently connected")]
+    AgentNotConnected(String),
+
+    #[error("agent '{0}' command channel is saturated or closed")]
+    AgentCommandDeliveryFailed(String),
+
+    #[error("diagnostic '{request_id}' on agent '{node_id}' timed out after {timeout_ms}ms")]
+    DiagnosticTimeout {
+        node_id: String,
+        request_id: String,
+        timeout_ms: u64,
+    },
+
+    #[error("diagnostic '{request_id}' on agent '{node_id}' cancelled (agent disconnected)")]
+    DiagnosticCancelled { node_id: String, request_id: String },
+
+    #[error("MCP server error: {0}")]
+    Mcp(#[from] mcp::McpError),
 }

@@ -18,9 +18,11 @@ pub mod rca;
 pub use condensation::{CondensationDag, SuperNode};
 pub use debounce::{PendingTransition, RcaDebouncer, DEFAULT_DEBOUNCE_WINDOW};
 pub use error::TopologyError;
-pub use graph::TopologyGraph;
+pub use graph::{
+    EdgeSnapshot, NodeSnapshot, NodeSummary, SuperNodeSnapshot, TopologyGraph, TopologySnapshot,
+};
 pub use model::{EdgeData, EdgeSource, EdgeType, NodeData, NodeState, SpatialPosition};
-pub use rca::{RcaReport, RootCause, Symptom};
+pub use rca::{RcaReport, RootCause, RootCauseTrace, Symptom};
 
 #[cfg(test)]
 mod tests {

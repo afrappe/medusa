@@ -1,4 +1,5 @@
 use std::pin::Pin;
+use std::sync::Arc;
 
 use futures_core::Stream;
 use proto::agent_frame::Payload as AgentPayload;
@@ -12,6 +13,7 @@ use tokio_stream::StreamExt;
 use tonic::{Request, Response, Status, Streaming};
 use tracing::{debug, info, warn};
 
+use crate::router::AgentSessionRegistry;
 use crate::tls::MtlsConnectInfo;
 
 /// An ingested frame tagged with the authenticated `node_id` extracted from the client's X.509 SAN.
@@ -25,6 +27,7 @@ pub struct IngestedFrame {
 #[derive(Clone)]
 pub struct CoreTelemetryService {
     ingest_tx: mpsc::Sender<IngestedFrame>,
+    sessions: Arc<AgentSessionRegistry>,
     backpressure_threshold_pct: u32,
     suggested_jitter_ms: u32,
     outbound_stream_capacity: usize,
@@ -33,12 +36,14 @@ pub struct CoreTelemetryService {
 impl CoreTelemetryService {
     pub fn new(
         ingest_tx: mpsc::Sender<IngestedFrame>,
+        sessions: Arc<AgentSessionRegistry>,
         backpressure_threshold_pct: u32,
         suggested_jitter_ms: u32,
         outbound_stream_capacity: usize,
     ) -> Self {
         Self {
             ingest_tx,
+            sessions,
             backpressure_threshold_pct,
             suggested_jitter_ms,
             outbound_stream_capacity: outbound_stream_capacity.max(1),
@@ -71,114 +76,146 @@ impl TelemetryService for CoreTelemetryService {
 
         let mut inbound = request.into_inner();
         let ingest_tx = self.ingest_tx.clone();
+        let sessions = Arc::clone(&self.sessions);
         let threshold_pct = self.backpressure_threshold_pct;
         let suggested_jitter_ms = self.suggested_jitter_ms;
 
         let (outbound_tx, outbound_rx) =
             mpsc::channel::<Result<ServerFrame, Status>>(self.outbound_stream_capacity);
+        let (cmd_tx, mut cmd_rx) = mpsc::channel::<ServerFrame>(self.outbound_stream_capacity);
+
+        sessions
+            .register_session(node_id.clone(), cmd_tx.clone())
+            .await;
 
         tokio::spawn(async move {
             let mut backpressure_active = false;
 
-            while let Some(item) = inbound.next().await {
-                let frame = match item {
-                    Ok(frame) => frame,
-                    Err(err) => {
-                        warn!(
-                            node_id = %node_id,
-                            error = %err,
-                            "inbound agent stream error"
-                        );
-                        break;
-                    }
-                };
-
-                let seq_id = frame.sequence_id;
-                log_received_frame(&node_id, &frame);
-
-                let ingested = IngestedFrame {
-                    node_id: node_id.clone(),
-                    frame,
-                };
-
-                let server_frame = match ingest_tx.try_send(ingested) {
-                    Ok(()) => {
-                        let load_pct = compute_queue_load_pct(&ingest_tx);
-                        if load_pct >= threshold_pct {
-                            backpressure_active = true;
-                            warn!(
-                                node_id = %node_id,
-                                sequence_id = seq_id,
-                                server_queue_load_pct = load_pct,
-                                threshold_pct,
-                                "ingestion queue above backpressure threshold; signaling agent"
-                            );
-                            ServerFrame {
-                                ack_sequence_id: seq_id,
-                                payload: Some(ServerPayload::Backpressure(BackpressureControl {
-                                    pause_low_priority: true,
-                                    suggested_jitter_ms,
-                                    server_queue_load_pct: load_pct,
-                                })),
+            loop {
+                tokio::select! {
+                    maybe_cmd = cmd_rx.recv() => {
+                        match maybe_cmd {
+                            Some(cmd_frame) => {
+                                if outbound_tx.send(Ok(cmd_frame)).await.is_err() {
+                                    debug!(node_id = %node_id, "outbound stream closed while forwarding server command");
+                                    break;
+                                }
                             }
-                        } else if backpressure_active {
-                            backpressure_active = false;
-                            info!(
-                                node_id = %node_id,
-                                sequence_id = seq_id,
-                                server_queue_load_pct = load_pct,
-                                "ingestion queue below threshold; clearing agent backpressure"
-                            );
-                            ServerFrame {
-                                ack_sequence_id: seq_id,
-                                payload: Some(ServerPayload::Backpressure(BackpressureControl {
-                                    pause_low_priority: false,
-                                    suggested_jitter_ms: 0,
-                                    server_queue_load_pct: load_pct,
-                                })),
-                            }
-                        } else {
-                            ServerFrame {
-                                ack_sequence_id: seq_id,
-                                payload: None,
+                            None => {
+                                debug!(node_id = %node_id, "agent command channel closed");
+                                break;
                             }
                         }
                     }
-                    Err(TrySendError::Full(_)) => {
-                        backpressure_active = true;
-                        warn!(
-                            node_id = %node_id,
-                            sequence_id = seq_id,
-                            "ingestion bounded channel full (100%); emitting BackpressureControl"
-                        );
-                        ServerFrame {
-                            ack_sequence_id: seq_id,
-                            payload: Some(ServerPayload::Backpressure(BackpressureControl {
-                                pause_low_priority: true,
-                                suggested_jitter_ms,
-                                server_queue_load_pct: 100,
-                            })),
+                    maybe_item = inbound.next() => {
+                        let Some(item) = maybe_item else {
+                            break;
+                        };
+                        let frame = match item {
+                            Ok(frame) => frame,
+                            Err(err) => {
+                                warn!(
+                                    node_id = %node_id,
+                                    error = %err,
+                                    "inbound agent stream error"
+                                );
+                                break;
+                            }
+                        };
+
+                        let seq_id = frame.sequence_id;
+                        log_received_frame(&node_id, &frame);
+
+                        if let Some(AgentPayload::DiagnosticResult(ref diag)) = frame.payload {
+                            sessions.complete_diagnostic(diag.clone());
+                        }
+
+                        let ingested = IngestedFrame {
+                            node_id: node_id.clone(),
+                            frame,
+                        };
+
+                        let server_frame = match ingest_tx.try_send(ingested) {
+                            Ok(()) => {
+                                let load_pct = compute_queue_load_pct(&ingest_tx);
+                                if load_pct >= threshold_pct {
+                                    backpressure_active = true;
+                                    warn!(
+                                        node_id = %node_id,
+                                        sequence_id = seq_id,
+                                        server_queue_load_pct = load_pct,
+                                        threshold_pct,
+                                        "ingestion queue above backpressure threshold; signaling agent"
+                                    );
+                                    ServerFrame {
+                                        ack_sequence_id: seq_id,
+                                        payload: Some(ServerPayload::Backpressure(BackpressureControl {
+                                            pause_low_priority: true,
+                                            suggested_jitter_ms,
+                                            server_queue_load_pct: load_pct,
+                                        })),
+                                    }
+                                } else if backpressure_active {
+                                    backpressure_active = false;
+                                    info!(
+                                        node_id = %node_id,
+                                        sequence_id = seq_id,
+                                        server_queue_load_pct = load_pct,
+                                        "ingestion queue below threshold; clearing agent backpressure"
+                                    );
+                                    ServerFrame {
+                                        ack_sequence_id: seq_id,
+                                        payload: Some(ServerPayload::Backpressure(BackpressureControl {
+                                            pause_low_priority: false,
+                                            suggested_jitter_ms: 0,
+                                            server_queue_load_pct: load_pct,
+                                        })),
+                                    }
+                                } else {
+                                    ServerFrame {
+                                        ack_sequence_id: seq_id,
+                                        payload: None,
+                                    }
+                                }
+                            }
+                            Err(TrySendError::Full(_)) => {
+                                backpressure_active = true;
+                                warn!(
+                                    node_id = %node_id,
+                                    sequence_id = seq_id,
+                                    "ingestion bounded channel full (100%); emitting BackpressureControl"
+                                );
+                                ServerFrame {
+                                    ack_sequence_id: seq_id,
+                                    payload: Some(ServerPayload::Backpressure(BackpressureControl {
+                                        pause_low_priority: true,
+                                        suggested_jitter_ms,
+                                        server_queue_load_pct: 100,
+                                    })),
+                                }
+                            }
+                            Err(TrySendError::Closed(_)) => {
+                                warn!(
+                                    node_id = %node_id,
+                                    sequence_id = seq_id,
+                                    "ingestion channel closed; terminating stream"
+                                );
+                                let _ = outbound_tx
+                                    .send(Err(Status::unavailable("server ingestion pipeline closed")))
+                                    .await;
+                                break;
+                            }
+                        };
+
+                        if outbound_tx.send(Ok(server_frame)).await.is_err() {
+                            debug!(node_id = %node_id, "outbound stream closed by agent");
+                            break;
                         }
                     }
-                    Err(TrySendError::Closed(_)) => {
-                        warn!(
-                            node_id = %node_id,
-                            sequence_id = seq_id,
-                            "ingestion channel closed; terminating stream"
-                        );
-                        let _ = outbound_tx
-                            .send(Err(Status::unavailable("server ingestion pipeline closed")))
-                            .await;
-                        break;
-                    }
-                };
-
-                if outbound_tx.send(Ok(server_frame)).await.is_err() {
-                    debug!(node_id = %node_id, "outbound stream closed by agent");
-                    break;
                 }
             }
 
+            sessions.unregister_session(&node_id, &cmd_tx).await;
             info!(node_id = %node_id, "agent stream disconnected");
         });
 

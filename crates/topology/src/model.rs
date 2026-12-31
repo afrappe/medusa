@@ -1,8 +1,11 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
+use serde::{Deserialize, Serialize};
+
 /// Operational state of a node in the in-memory topology graph.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum NodeState {
     #[default]
     Ok,
@@ -11,7 +14,8 @@ pub enum NodeState {
 }
 
 /// Unified 2D spatial coordinate compatible with `observability.v1.SpatialPosition`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SpatialPosition {
     Geo { latitude: f64, longitude: f64 },
     Canvas { layer_id: String, x: f64, y: f64 },
@@ -24,11 +28,15 @@ pub struct NodeData {
     pub state: NodeState,
     pub position: Option<SpatialPosition>,
     pub labels: HashMap<String, String>,
+    pub last_summary_stats: HashMap<String, f64>,
+    pub last_component_id: Option<String>,
+    pub last_reason: Option<String>,
     pub last_updated: Instant,
 }
 
 /// Typed dependency relationship between two nodes (`from` depends on / routes through `to`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum EdgeType {
     HardDepends,
     SoftDepends,
